@@ -1,0 +1,312 @@
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, ActivityIndicator, RefreshControl } from 'react-native';
+import { router } from 'expo-router';
+import { useExpenses } from '@/hooks/useExpenses';
+import { ExpenseCard } from '@/components/ExpenseCard';
+import { FilterButtons } from '@/components/FilterButtons';
+import { Ionicons } from '@expo/vector-icons';
+import { NavigationHeader } from '@/components/NavigationHeader';
+import { formatCurrency } from '@/utils/formatters';
+
+// ...imports remain unchanged
+
+export default function ExpensesScreen() {
+  const { expenses, isLoading, error, refreshExpenses } = useExpenses();
+  const [filter, setFilter] = useState('ALL');
+  const [search, setSearch] = useState('');
+  const [newestFirst, setNewestFirst] = useState(true);
+
+  const parseSubmittedDate = (value: string) => {
+    const match = value.match(
+      /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(.*))?$/
+    );
+
+    if (!match) {
+      return new Date(value).getTime() || 0;
+    }
+
+    const [, month, day, year, time = ''] = match;
+    const timeMatch = time.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?/i);
+    let hours = 0;
+    const minutes = timeMatch ? Number(timeMatch[2]) : 0;
+
+    if (timeMatch) {
+      hours = Number(timeMatch[1]);
+      if (/PM/i.test(timeMatch[3] || '') && hours < 12) hours += 12;
+      if (/AM/i.test(timeMatch[3] || '') && hours === 12) hours = 0;
+    }
+
+    return new Date(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      hours,
+      minutes
+    ).getTime();
+  };
+
+  const filteredExpenses = expenses
+    .filter(exp =>
+      (filter === 'ALL' || exp.status === filter) &&
+      (exp.id.toLowerCase().includes(search.toLowerCase()) ||
+        exp.title.toLowerCase().includes(search.toLowerCase()))
+    )
+    .sort((a, b) => {
+      const dateA = parseSubmittedDate(a.dateSubmitted);
+      const dateB = parseSubmittedDate(b.dateSubmitted);
+      return newestFirst ? dateB - dateA : dateA - dateB;
+    });
+  const statusSummary = (status: 'OPEN' | 'PENDING' | 'APPROVED') => {
+    const matchingExpenses = expenses.filter(expense => expense.status === status);
+    return {
+      count: matchingExpenses.length,
+      total: matchingExpenses.reduce((sum, expense) => sum + expense.cost, 0),
+    };
+  };
+  const openSummary = statusSummary('OPEN');
+  const pendingSummary = statusSummary('PENDING');
+  const approvedSummary = statusSummary('APPROVED');
+
+  return (
+    <View style={styles.container}>
+      <NavigationHeader title="My Expenses" />
+
+      {/* Header */}
+      <View style={styles.headerContainer}>
+        <Text style={styles.headerText}>My Expense</Text>
+
+
+     
+      </View>
+
+      {/* Summary Boxes */}
+      <View style={styles.summaryContainer}>
+        <View style={styles.summaryBox}>
+          <Text style={styles.summaryTitle}>Open ({openSummary.count})</Text>
+          <Text style={styles.summaryAmount}>{formatCurrency(openSummary.total)}</Text>
+        </View>
+        <View style={styles.summaryBox}>
+          <Text style={styles.summaryTitle}>Pending ({pendingSummary.count})</Text>
+          <Text style={styles.summaryAmount}>{formatCurrency(pendingSummary.total)}</Text>
+        </View>
+        <View style={styles.summaryBox}>
+          <Text style={styles.summaryTitle}>Approved ({approvedSummary.count})</Text>
+          <Text style={styles.summaryAmount}>{formatCurrency(approvedSummary.total)}</Text>
+        </View>
+      </View>
+
+      {/* View Selector */}
+      <View style={styles.subHeader}>
+        <Text style={styles.subHeaderText}>Select expense report view</Text>
+        <TouchableOpacity
+          onPress={() => setNewestFirst(current => !current)}
+          style={styles.dateButton}
+          accessibilityRole="button"
+          accessibilityLabel={newestFirst ? 'Sort oldest first' : 'Sort newest first'}
+        >
+          <Text style={styles.dateText}>DATE</Text>
+          <Ionicons
+            name={newestFirst ? 'arrow-down' : 'arrow-up'}
+            size={14}
+            color="#0078d4"
+          />
+        </TouchableOpacity>
+      </View>
+
+      {/* Filters */}
+      <FilterButtons selectedFilter={filter} onFilterChange={setFilter} />
+
+      {/* Search */}
+      <View style={styles.searchContainer}>
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search(ExpenseId)"
+          value={search}
+          onChangeText={setSearch}
+          placeholderTextColor="#666"
+        />
+        <Ionicons name="close-circle-outline" size={20} color="#0078d4" style={styles.searchIcon} onPress={() => setSearch('')} />
+      </View>
+
+      {/* Expense List */}
+      <FlatList
+        data={filteredExpenses}
+        refreshControl={
+          <RefreshControl refreshing={isLoading} onRefresh={() => void refreshExpenses()} />
+        }
+        keyExtractor={(item) => item.id}
+        renderItem={({ item }) => (
+          <ExpenseCard
+            expense={item}
+            onPress={() => router.push(`/expenses/details?id=${item.id}`)}
+          />
+        )}
+        contentContainerStyle={styles.listContent}
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            {isLoading ? (
+              <ActivityIndicator color="#0078d4" />
+            ) : error ? (
+              <>
+                <Text style={styles.errorText}>{error}</Text>
+                <TouchableOpacity onPress={() => void refreshExpenses()} style={styles.retryButton}>
+                  <Text style={styles.retryText}>Try again</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <Text style={styles.emptyText}>
+                {search ? 'No matching expenses found' : 'No expenses in this category'}
+              </Text>
+            )}
+          </View>
+        }
+      />
+
+      <TouchableOpacity
+        style={styles.addButton}
+        onPress={() => router.push('/add-expense')}
+        accessibilityRole="button"
+        accessibilityLabel="Create expense"
+      >
+        <Ionicons name="add" size={30} color="#fff" />
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F7F7F7',
+    padding: 12,
+  },
+  headerContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 30,
+    marginBottom: 10,
+  },
+  headerText: {
+    flex: 1,
+    fontSize: 20,
+    fontWeight: '600',
+    color: '#000',
+  },
+  iconButton: {
+    marginLeft: 10,
+  },
+  summaryContainer: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginVertical: 10,
+  },
+  summaryBox: {
+    backgroundColor: '#F0F0F0',
+    padding: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+    flex: 1,
+    marginHorizontal: 4,
+  },
+  summaryTitle: {
+    color: '#888',
+    fontSize: 13,
+    marginBottom: 4,
+  },
+  summaryAmount: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  subHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  subHeaderText: {
+    fontSize: 14,
+    color: '#333',
+  },
+  dateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  dateText: {
+    color: '#0078d4',
+    fontWeight: '500',
+  },
+  searchContainer: {
+    position: 'relative',
+    marginBottom: 16,
+  },
+  searchInput: {
+    backgroundColor: '#fff',
+    borderColor: '#ccc',
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 12,
+    paddingRight: 30,
+    fontSize: 15,
+  },
+  searchIcon: {
+    position: 'absolute',
+    right: 10,
+    top: 14,
+  },
+  listContent: {
+    width: '100%',
+    alignSelf: 'stretch',
+    paddingBottom: 60,
+  },
+  emptyContainer: {
+    padding: 20,
+    alignItems: 'center',
+    backgroundColor: '#fff',
+    borderRadius: 8,
+    marginTop: 20,
+  },
+  emptyText: {
+    color: '#666',
+    fontSize: 15,
+  },
+  errorText: {
+    color: '#b42318',
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  retryButton: {
+    marginTop: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 6,
+    backgroundColor: '#eaf4fc',
+  },
+  retryText: {
+    color: '#0078d4',
+    fontWeight: '700',
+  },
+  addButton: {
+    position: 'absolute',
+    bottom: 24,
+    right: 24,
+    backgroundColor: '#0078d4',
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  addButtonText: {
+    fontSize: 28,
+    color: '#fff',
+    fontWeight: 'bold',
+  },
+});

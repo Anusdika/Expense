@@ -1,0 +1,622 @@
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ScrollView, Modal, TextInput, Alert, Image } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, router } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
+import { useExpenses } from '@/hooks/useExpenses';
+import { LineItemCard } from '@/components/LineItemCard';
+import { NavigationHeader } from '@/components/NavigationHeader';
+import { StatusBadge } from '@/components/StatusBadge';
+import { formatCurrency } from '@/utils/formatters';
+import { LineItem } from '@/types';
+
+export default function ExpenseDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { getExpenseById, updateExpense, updateLineItem } = useExpenses();
+  const [isEditing, setIsEditing] = useState(false);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [status, setStatus] = useState<'OPEN' | 'PENDING' | 'APPROVED'>('OPEN');
+  const [recordStatus, setRecordStatus] = useState('Y');
+  const [cost, setCost] = useState('');
+  const [userId, setUserId] = useState('');
+  const [isEditingLineItem, setIsEditingLineItem] = useState(false);
+  const [editingLineItem, setEditingLineItem] = useState<LineItem | null>(null);
+  const [lineDescription, setLineDescription] = useState('');
+  const [lineCategory, setLineCategory] = useState('');
+  const [lineCost, setLineCost] = useState('');
+  const [lineDate, setLineDate] = useState('');
+  const [lineImageUri, setLineImageUri] = useState<string | undefined>();
+
+  const expense = getExpenseById(id || '');
+
+  useEffect(() => {
+    if (expense) {
+      setTitle(expense.title);
+      setDescription(expense.description);
+      setStatus(expense.status);
+      setRecordStatus(expense.recordStatus || 'Y');
+      setCost(String(expense.cost));
+      setUserId(expense.userId || '');
+    }
+  }, [expense]);
+
+  const openEditor = () => {
+    if (!expense) return;
+    setTitle(expense.title);
+    setDescription(expense.description);
+    setStatus(expense.status);
+    setRecordStatus(expense.recordStatus || 'Y');
+    setCost(String(expense.cost));
+    setUserId(expense.userId || '');
+    setIsEditing(true);
+  };
+
+  const saveChanges = () => {
+    if (!expense) return;
+    if (!title.trim()) {
+      Alert.alert('Error', 'Expense title is required');
+      return;
+    }
+    const parsedCost = Number(cost);
+    if (!cost.trim() || !Number.isFinite(parsedCost) || parsedCost < 0) {
+      Alert.alert('Error', 'Please enter a valid total price');
+      return;
+    }
+
+    updateExpense({
+      ...expense,
+      title: title.trim(),
+      description: description.trim(),
+      status,
+      recordStatus,
+      cost: parsedCost,
+      userId: userId.trim(),
+    });
+    setIsEditing(false);
+  };
+
+  const openLineItemEditor = (lineItem: LineItem) => {
+    setEditingLineItem(lineItem);
+    setLineDescription(lineItem.description);
+    setLineCategory(lineItem.category);
+    setLineCost(String(lineItem.cost));
+    setLineDate(lineItem.date);
+    setLineImageUri(lineItem.imageUri);
+    setIsEditingLineItem(true);
+  };
+
+  const saveLineItemChanges = () => {
+    if (!expense || !editingLineItem) return;
+    if (!lineDescription.trim()) {
+      Alert.alert('Error', 'Description is required');
+      return;
+    }
+    if (!lineCost.trim() || isNaN(Number(lineCost)) || Number(lineCost) <= 0) {
+      Alert.alert('Error', 'Please enter a valid cost');
+      return;
+    }
+
+    updateLineItem(expense.id, {
+      ...editingLineItem,
+      description: lineDescription.trim(),
+      category: lineCategory.trim(),
+      cost: Number(lineCost),
+      date: lineDate.trim(),
+      imageUri: lineImageUri,
+    });
+    setIsEditingLineItem(false);
+  };
+
+  const pickLineItemImage = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert('Permission required', 'Allow photo library access to attach a receipt.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      quality: 0.8,
+    });
+    if (!result.canceled) setLineImageUri(result.assets[0].uri);
+  };
+
+  const takeLineItemPhoto = async () => {
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert('Permission required', 'Allow camera access to take a receipt photo.');
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      quality: 0.8,
+    });
+    if (!result.canceled) setLineImageUri(result.assets[0].uri);
+  };
+
+  if (!expense) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.backButton}>Expense Not Found</Text>
+     
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView style={styles.container}>
+      <NavigationHeader title="Expense Details" />
+
+      {/* Header Section */}
+      <View style={styles.headerSection}>
+        <View style={styles.headerTopRow}>
+          <View style={styles.headerInfo}>
+            <Text style={styles.headerTitle}>{expense.title}</Text>
+            <Text style={styles.expenseId}>{expense.id}</Text>
+          </View>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Edit expense"
+            onPress={openEditor}
+            style={styles.editButton}
+          >
+            <Ionicons name="pencil" size={18} color="#fff" />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.expenseFields}>
+          <Text style={styles.amountLabel}>DESCRIPTION</Text>
+          <Text style={styles.fieldValue}>{expense.description || 'No description'}</Text>
+
+          <View style={styles.metadataRow}>
+            <View style={styles.metadataColumn}>
+              <Text style={styles.amountLabel}>STATUS</Text>
+              <Text style={styles.fieldValue}>{expense.recordStatus || '-'}</Text>
+            </View>
+            <View style={styles.metadataColumn}>
+              <Text style={styles.amountLabel}>USER ID</Text>
+              <Text style={styles.fieldValue}>{expense.userId || '-'}</Text>
+            </View>
+          </View>
+
+        </View>
+
+        <View style={styles.headerBottomRow}>
+          <View>
+            <Text style={styles.amountLabel}>TOTAL PRICE</Text>
+            <Text style={styles.cost}>{formatCurrency(expense.cost)}</Text>
+          </View>
+          <View style={styles.approvalStatus}>
+            <Text style={styles.amountLabel}>APPROVAL STATUS</Text>
+            <StatusBadge status={expense.status} style={styles.statusBadge} />
+          </View>
+        </View>
+      </View>
+
+      {/* Add Line Item Button */}
+      <TouchableOpacity
+        style={styles.addLineButton}
+        onPress={() => router.push(`/expenses/add-line-item?expenseId=${expense.id}`)}
+      >
+        <Ionicons name="add" size={20} color="#0078d4" />
+        <Text style={styles.addLineButtonText}>Add new line item</Text>
+      </TouchableOpacity>
+
+      {/* Line Items */}
+      <Modal
+        visible={isEditing}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setIsEditing(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <ScrollView
+            style={styles.modalCard}
+            contentContainerStyle={styles.modalContent}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text style={styles.modalTitle}>Edit Expense</Text>
+
+            <Text style={styles.inputLabel}>Title</Text>
+            <TextInput style={styles.input} value={title} onChangeText={setTitle} />
+
+            <Text style={styles.inputLabel}>Description</Text>
+            <TextInput
+              style={[styles.input, styles.multilineInput]}
+              value={description}
+              onChangeText={setDescription}
+              multiline
+              numberOfLines={3}
+            />
+
+            <Text style={styles.inputLabel}>Status</Text>
+            <View style={styles.statusOptions}>
+              {(['Y', 'N'] as const).map(option => (
+                <TouchableOpacity
+                  key={option}
+                  style={[styles.statusOption, recordStatus === option && styles.statusOptionActive]}
+                  onPress={() => setRecordStatus(option)}
+                >
+                  <Text style={[styles.statusOptionText, recordStatus === option && styles.statusOptionTextActive]}>
+                    {option === 'Y' ? 'Y (Active)' : 'N (Inactive)'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.inputLabel}>Approval Status</Text>
+            <View style={styles.statusOptions}>
+              {(['OPEN', 'PENDING', 'APPROVED'] as const).map(option => (
+                <TouchableOpacity
+                  key={option}
+                  style={[styles.statusOption, status === option && styles.statusOptionActive]}
+                  onPress={() => setStatus(option)}
+                >
+                  <Text style={[styles.statusOptionText, status === option && styles.statusOptionTextActive]}>
+                    {option}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.inputLabel}>Total Price</Text>
+            <TextInput
+              style={styles.input}
+              value={cost}
+              onChangeText={setCost}
+              keyboardType="decimal-pad"
+            />
+
+            <Text style={styles.inputLabel}>User ID</Text>
+            <TextInput style={styles.input} value={userId} onChangeText={setUserId} autoCapitalize="none" />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={[styles.modalButton, styles.cancelButton]} onPress={() => setIsEditing(false)}>
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.modalButton, styles.saveButton]} onPress={saveChanges}>
+                <Text style={styles.saveButtonText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={isEditingLineItem}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setIsEditingLineItem(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <ScrollView style={styles.lineItemModalCard} contentContainerStyle={styles.lineItemModalContent}>
+            <Text style={styles.modalTitle}>Edit Line Item</Text>
+
+            <Text style={styles.inputLabel}>Description</Text>
+            <TextInput style={styles.input} value={lineDescription} onChangeText={setLineDescription} />
+
+            <Text style={styles.inputLabel}>Category</Text>
+            <TextInput style={styles.input} value={lineCategory} onChangeText={setLineCategory} />
+
+            <Text style={styles.inputLabel}>Cost</Text>
+            <TextInput style={styles.input} value={lineCost} onChangeText={setLineCost} keyboardType="numeric" />
+
+            <Text style={styles.inputLabel}>Date</Text>
+            <TextInput style={styles.input} value={lineDate} onChangeText={setLineDate} />
+
+            <Text style={styles.inputLabel}>Receipt Image</Text>
+            {lineImageUri ? (
+              <View>
+                <Image source={{ uri: lineImageUri }} style={styles.lineItemImagePreview} resizeMode="cover" />
+                <View style={styles.imageEditActions}>
+                  <TouchableOpacity style={styles.imageEditButton} onPress={pickLineItemImage}>
+                    <Text style={styles.imageEditButtonText}>Replace</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.imageEditButton} onPress={() => setLineImageUri(undefined)}>
+                    <Text style={styles.removeImageText}>Remove</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.lineItemImageActions}>
+                <TouchableOpacity style={styles.imageEditButton} onPress={pickLineItemImage}>
+                  <Text style={styles.imageEditButtonText}>Choose Photo</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.imageEditButton} onPress={takeLineItemPhoto}>
+                  <Text style={styles.imageEditButtonText}>Take Photo</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={[styles.modalButton, styles.cancelButton]} onPress={() => setIsEditingLineItem(false)}>
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.modalButton, styles.saveButton]} onPress={saveLineItemChanges}>
+                <Text style={styles.saveButtonText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
+        </View>
+      </Modal>
+
+      <View style={styles.lineItemsSection}>
+        {expense.lineItems.length === 0 ? (
+          <View style={styles.emptyLineItems}>
+            <Text style={styles.emptyText}>No line items added yet</Text>
+          </View>
+        ) : (
+          <FlatList
+            data={expense.lineItems}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => <LineItemCard lineItem={item} onEdit={openLineItemEditor} />}
+            scrollEnabled={false}
+            contentContainerStyle={styles.lineItemsList}
+          />
+        )}
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#f5f5f5',
+  },
+  headerSection: {
+    backgroundColor: '#003b71',
+    marginHorizontal: 16,
+    marginTop: 16,
+    padding: 20,
+    borderRadius: 14,
+  },
+  headerTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  headerInfo: {
+    flex: 1,
+    marginRight: 16,
+  },
+  headerTitle: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  headerBottomRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+    marginTop: 20,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.2)',
+  },
+  expenseFields: {
+    marginTop: 16,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.2)',
+  },
+  fieldValue: {
+    color: '#fff',
+    fontSize: 14,
+  },
+  metadataRow: {
+    flexDirection: 'row',
+    marginTop: 14,
+  },
+  metadataColumn: {
+    flex: 1,
+  },
+  editButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.15)',
+  },
+  amountLabel: {
+    color: '#c9d8e6',
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.8,
+    marginBottom: 4,
+  },
+  cost: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  statusBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  approvalStatus: {
+    alignItems: 'flex-end',
+  },
+  expenseId: {
+    marginTop: 6,
+    fontSize: 13,
+    color: '#c9d8e6',
+  },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  modalCard: {
+    maxHeight: '90%',
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+  },
+  modalContent: {
+    padding: 20,
+  },
+  lineItemModalCard: {
+    maxHeight: '90%',
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+  },
+  lineItemModalContent: {
+    padding: 20,
+  },
+  lineItemImagePreview: {
+    width: '100%',
+    height: 180,
+    borderRadius: 8,
+  },
+  lineItemImageActions: {
+    flexDirection: 'row',
+  },
+  imageEditActions: {
+    flexDirection: 'row',
+    marginTop: 8,
+  },
+  imageEditButton: {
+    flex: 1,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#cce0f2',
+    backgroundColor: '#f3f8fc',
+    borderRadius: 8,
+    paddingVertical: 10,
+    marginHorizontal: 4,
+  },
+  imageEditButtonText: {
+    color: '#0078d4',
+    fontWeight: '700',
+  },
+  removeImageText: {
+    color: '#b42318',
+    fontWeight: '700',
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#222',
+    marginBottom: 16,
+  },
+  inputLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#555',
+    marginBottom: 6,
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: '#ddd',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+    color: '#222',
+  },
+  multilineInput: {
+    minHeight: 72,
+    textAlignVertical: 'top',
+  },
+  statusOptions: {
+    flexDirection: 'row',
+    marginBottom: 18,
+  },
+  statusOption: {
+    flex: 1,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#ddd',
+    borderRadius: 6,
+    marginHorizontal: 3,
+    paddingVertical: 9,
+  },
+  statusOptionActive: {
+    backgroundColor: '#0078d4',
+    borderColor: '#0078d4',
+  },
+  statusOptionText: {
+    color: '#555',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  statusOptionTextActive: {
+    color: '#fff',
+  },
+  modalActions: {
+    flexDirection: 'row',
+  },
+  modalButton: {
+    flex: 1,
+    alignItems: 'center',
+    borderRadius: 8,
+    paddingVertical: 12,
+    marginHorizontal: 4,
+  },
+  cancelButton: {
+    backgroundColor: '#eef1f4',
+  },
+  cancelButtonText: {
+    color: '#444',
+    fontWeight: '700',
+  },
+  saveButton: {
+    backgroundColor: '#0078d4',
+  },
+  saveButtonText: {
+    color: '#fff',
+    fontWeight: '700',
+  },
+  addLineButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#eaf4fc',
+    marginHorizontal: 16,
+    padding: 12,
+    marginTop: 16,
+    borderRadius: 6,
+  },
+  addLineButtonText: {
+    color: '#0078d4',
+    fontWeight: 'bold',
+    marginLeft: 8,
+  },
+  lineItemsSection: {
+    marginHorizontal: 16,
+    marginTop: 16,
+    marginBottom: 24,
+  },
+  lineItemsList: {
+    paddingBottom: 8,
+  },
+  emptyLineItems: {
+    backgroundColor: '#fff',
+    padding: 20,
+    borderRadius: 8,
+    alignItems: 'center',
+    elevation: 1,
+  },
+  emptyText: {
+    color: '#666',
+    fontSize: 16,
+  },
+  backButton: {
+    marginTop: 16,
+    marginHorizontal: 16,
+    backgroundColor: '#0078d4',
+    padding: 12,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  backButtonText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 16,
+  },
+});

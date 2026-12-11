@@ -1,0 +1,88 @@
+import React from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+
+interface NavigationHeaderProps {
+  title: string;
+  onBack?: () => void;
+  light?: boolean;
+}
+
+export function NavigationHeader({ title, onBack, light = false }: NavigationHeaderProps) {
+  const handleBack = onBack ?? (() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  });
+
+  return (
+    <View style={[styles.container, light && styles.lightContainer]}>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Go back"
+        hitSlop={8}
+        style={[styles.backButton, light && styles.lightBackButton]}
+        onPress={handleBack}
+      >
+        <Ionicons
+          name="arrow-back"
+          size={24}
+          color={light ? '#ffffff' : '#333333'}
+        />
+      </TouchableOpacity>
+      <View pointerEvents="none" style={styles.titleContainer}>
+        <Text style={[styles.title, light && styles.lightTitle]} numberOfLines={1}>
+          {title}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    height: 56,
+    position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+    paddingHorizontal: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#eeeeee',
+  },
+  lightContainer: {
+    backgroundColor: '#003b71',
+    borderBottomWidth: 0,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#f0f6fc',
+  },
+  lightBackButton: {
+    backgroundColor: 'rgba(255,255,255,0.15)',
+  },
+  titleContainer: {
+    position: 'absolute',
+    left: 56,
+    right: 56,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
+  },
+  title: {
+    textAlign: 'center',
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#333333',
+  },
+  lightTitle: {
+    color: '#ffffff',
+  },
+});
