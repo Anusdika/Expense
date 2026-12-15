@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import * as SecureStore from 'expo-secure-store';
+import { clearSavedAuth, getSavedAuth } from '@/utils/authStorage';
 import type { Expense, ExpenseStatus, LineItem } from '@/types';
 
 const API_BASE_URL = 'https://qmswebapi-uat-fne9cuc8hkg9grep.northcentralus-01.azurewebsites.net';
@@ -84,7 +84,7 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
     setError(null);
 
     try {
-      const savedAuth = await SecureStore.getItemAsync('expense_auth');
+      const savedAuth = await getSavedAuth();
       if (!savedAuth) {
         setCurrentUserId(null);
         throw new Error('Your session has expired. Please sign in again.');
@@ -126,7 +126,7 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
         }
 
         if (response.status === 401) {
-          await SecureStore.deleteItemAsync('expense_auth');
+          await clearSavedAuth();
           throw new Error('Your session has expired. Please sign in again.');
         }
         if (!response.ok || result.Success !== true) {
@@ -167,7 +167,7 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
   };
 
   const createExpense = async (input: CreateExpenseInput) => {
-    const savedAuth = await SecureStore.getItemAsync('expense_auth');
+    const savedAuth = await getSavedAuth();
     if (!savedAuth) {
       throw new Error('Your session has expired. Please sign in again.');
     }
@@ -206,7 +206,7 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
 
     if (!response.ok || result?.Success === false) {
       if (response.status === 401) {
-        await SecureStore.deleteItemAsync('expense_auth');
+        await clearSavedAuth();
         throw new Error('Your session has expired. Please sign in again.');
       }
       throw new Error(result?.Message || 'Unable to create the expense.');

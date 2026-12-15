@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { router } from 'expo-router';
-import * as SecureStore from 'expo-secure-store';
+import { clearSavedAuth, getSavedAuth, saveAuth } from '@/utils/authStorage';
 import {
   ArrowRight,
   Eye,
@@ -33,17 +33,17 @@ export default function LoginScreen() {
   useEffect(() => {
     const restoreSession = async () => {
       try {
-        const savedAuth = await SecureStore.getItemAsync('expense_auth');
+        const savedAuth = await getSavedAuth();
         if (!savedAuth) return;
 
         const auth = JSON.parse(savedAuth);
         if (auth?.token && auth?.rememberMe !== false) {
           router.replace('/(tabs)');
         } else {
-          await SecureStore.deleteItemAsync('expense_auth');
+          await clearSavedAuth();
         }
       } catch {
-        await SecureStore.deleteItemAsync('expense_auth');
+        await clearSavedAuth();
       }
     };
 
@@ -98,8 +98,7 @@ export default function LoginScreen() {
         return;
       }
 
-      await SecureStore.setItemAsync(
-        'expense_auth',
+      await saveAuth(
         JSON.stringify({
           token: result.data.access_token,
           user: result.data,

@@ -5,7 +5,7 @@ import { useExpenses } from '@/hooks/useExpenses';
 import { StatusSummary } from '@/components/StatusSummary';
 import { ExpenseCard } from '@/components/ExpenseCard';
 import { LogOut } from 'lucide-react-native';
-import * as SecureStore from 'expo-secure-store';
+import { clearSavedAuth } from '@/utils/authStorage';
 
 export default function DashboardScreen() {
   const { expenses, getStatusTotals, isLoading, error, refreshExpenses } = useExpenses();
@@ -13,7 +13,7 @@ export default function DashboardScreen() {
 
   const handleLogout = async () => {
     try {
-      await SecureStore.deleteItemAsync('expense_auth');
+      await clearSavedAuth();
       router.replace('/login');
     } catch {
       Alert.alert('Unable to log out', 'Please try again.');
