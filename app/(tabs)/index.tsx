@@ -5,7 +5,7 @@ import { useExpenses } from '@/hooks/useExpenses';
 import { StatusSummary } from '@/components/StatusSummary';
 import { ExpenseCard } from '@/components/ExpenseCard';
 import { LogOut } from 'lucide-react-native';
-import * as SecureStore from 'expo-secure-store';
+import { deleteAuthItemAsync } from '@/utils/authStorage';
 
 export default function DashboardScreen() {
   const { expenses, getStatusTotals, isLoading, error, refreshExpenses } = useExpenses();
@@ -13,7 +13,7 @@ export default function DashboardScreen() {
 
   const handleLogout = async () => {
     try {
-      await SecureStore.deleteItemAsync('expense_auth');
+      await deleteAuthItemAsync('expense_auth');
       router.replace('/login');
     } catch {
       Alert.alert('Unable to log out', 'Please try again.');
@@ -32,10 +32,10 @@ export default function DashboardScreen() {
           style={styles.logoutButton}
           onPress={() => void handleLogout()}
           accessibilityRole="button"
-          accessibilityLabel="Log out"
+          accessibilityLabel="Sign out"
         >
           <LogOut size={18} color="#0078d4" />
-          <Text style={styles.logoutText}>Log out</Text>
+          <Text style={styles.logoutText}>Sign out</Text>
         </TouchableOpacity>
       </View>
       

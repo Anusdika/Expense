@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import * as SecureStore from 'expo-secure-store';
-import type { Expense, ExpenseStatus, LineItem } from '@/types';
+import { deleteAuthItemAsync, getAuthItemAsync } from '@/utils/authStorage';
+import type { Expense, ExpenseCategory, ExpenseStatus, LineItem } from '@/types';
 
 const API_BASE_URL = 'https://qmswebapi-uat-fne9cuc8hkg9grep.northcentralus-01.azurewebsites.net';
 const PAGE_SIZE = 10;
@@ -14,6 +14,44 @@ interface ExpenseApiItem {
   TotalPrice: number;
   UserID: string | null;
   ExpenseLines: null;
+}
+
+interface ExpenseLineApiItem {
+  Action: string | null;
+  ExpenseLineId: string;
+  ExpenseId: string;
+  ExpenseName: string;
+  CategoryName: string;
+  CategoryId: string;
+  Description: string | null;
+  Amount: number;
+  Status: string | null;
+  ExpenseDate: string;
+  LinePatternId: number;
+  CreateDate: string;
+  UpdateDate: string;
+  ImageName: string | null;
+  ImageURL: string | null;
+}
+
+interface ExpenseDetailsResponse {
+  Data: (Omit<ExpenseApiItem, 'ExpenseLines'> & {
+    ExpenseLines: ExpenseLineApiItem[] | null;
+  }) | null;
+  TotalAmount: number;
+  Success: boolean;
+  Message?: string;
+}
+
+interface ExpenseCategoryApiItem {
+  CategoryId: string;
+  CategoryName: string;
+}
+
+interface ExpenseCategoryListResponse {
+  Data: ExpenseCategoryApiItem[];
+  Success: boolean;
+  Message?: string;
 }
 
 interface ExpenseListResponse {
@@ -31,19 +69,29 @@ interface CreateExpenseInput {
   totalPrice: number;
 }
 
+type ManageExpenseCategoryInput =
+  | { action: 'INSERT'; name: string }
+  | { action: 'UPDATE'; id: string; name: string }
+  | { action: 'DELETE'; id: string };
+
 interface ExpenseContextValue {
   expenses: Expense[];
   currentUserId: string | null;
   isLoading: boolean;
   error: string | null;
   refreshExpenses: () => Promise<void>;
+  loadExpenseCategories: () => Promise<ExpenseCategory[]>;
+  manageExpenseCategory: (input: ManageExpenseCategoryInput) => Promise<void>;
+  loadExpenseDetails: (expenseId: string) => Promise<void>;
   getStatusTotals: () => Record<ExpenseStatus, number>;
   getExpenseById: (id: string) => Expense | undefined;
   addExpense: (expense: Expense) => void;
   createExpense: (input: CreateExpenseInput) => Promise<void>;
-  updateExpense: (updatedExpense: Expense) => void;
-  addLineItem: (expenseId: string, lineItem: LineItem) => void;
-  updateLineItem: (expenseId: string, updatedLineItem: LineItem) => void;
+  updateExpense: (updatedExpense: Expense) => Promise<void>;
+  deleteExpense: (expenseId: string) => Promise<void>;
+  addLineItem: (expenseId: string, lineItem: LineItem) => Promise<void>;
+  deleteLineItem: (expenseId: string, lineId: string) => Promise<void>;
+  updateLineItem: (expenseId: string, updatedLineItem: LineItem) => Promise<void>;
 }
 
 const ExpenseContext = createContext<ExpenseContextValue | null>(null);
@@ -69,6 +117,92 @@ function mapExpense(item: ExpenseApiItem): Expense {
   };
 }
 
+function mapExpenseLine(item: ExpenseLineApiItem): LineItem {
+  const cost = Number(item.Amount);
+  if (!Number.isFinite(cost)) {
+    throw new Error(`The expense service returned an invalid amount for line ${item.ExpenseLineId}.`);
+  }
+
+  return {
+    id: item.ExpenseLineId,
+    action: item.Action,
+    expenseId: item.ExpenseId,
+    name: item.ExpenseName,
+    category: item.CategoryName,
+    categoryId: item.CategoryId,
+    description: item.Description || '',
+    cost,
+    status: item.Status || undefined,
+    date: item.ExpenseDate,
+    linePatternId: item.LinePatternId,
+    createDate: item.CreateDate,
+    updateDate: item.UpdateDate,
+    imageName: item.ImageName || undefined,
+    imageUri: item.ImageURL || undefined,
+  };
+}
+
+async function saveExpenseLine(
+  action: 'ADD' | 'UPDATE',
+  expenseId: string,
+  lineItem: LineItem,
+  token: string
+): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/Expense/ManageExpenseLine`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      Action: action,
+      ExpenseLineId: lineItem.id,
+      ExpenseId: lineItem.expenseId || expenseId,
+      ExpenseName: lineItem.name || '',
+      CategoryName: lineItem.category,
+      CategoryId: lineItem.categoryId || '',
+      Description: lineItem.description,
+      Amount: lineItem.cost,
+      Status: lineItem.status || 'Y',
+      ExpenseDate: lineItem.date,
+      LinePatternId: lineItem.linePatternId ?? 0,
+      ImageName: lineItem.imageUri ? lineItem.imageName || '' : '',
+      ImageURL: lineItem.imageUri || '',
+    }),
+  });
+
+  let result: { Success?: boolean; Message?: string } | null = null;
+  if (response.status !== 204) {
+    const responseText = await response.text();
+    if (responseText.trim()) {
+      try {
+        result = JSON.parse(responseText);
+      } catch {
+        if (!response.ok) {
+          result = { Message: responseText };
+        } else {
+          throw new Error(
+            `The expense service returned an invalid response (HTTP ${response.status}).`
+          );
+        }
+      }
+    }
+  }
+
+  if (response.status === 401) {
+    await deleteAuthItemAsync('expense_auth');
+    throw new Error('Your session has expired. Please sign in again.');
+  }
+  if (!response.ok || result?.Success === false) {
+    const fallbackMessage =
+      action === 'ADD'
+        ? 'Unable to add the expense line.'
+        : `Unable to update the expense line (HTTP ${response.status}).`;
+    throw new Error(result?.Message || fallbackMessage);
+  }
+}
+
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Unable to load expenses.';
 }
@@ -84,7 +218,7 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
     setError(null);
 
     try {
-      const savedAuth = await SecureStore.getItemAsync('expense_auth');
+      const savedAuth = await getAuthItemAsync('expense_auth');
       if (!savedAuth) {
         setCurrentUserId(null);
         throw new Error('Your session has expired. Please sign in again.');
@@ -126,7 +260,7 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
         }
 
         if (response.status === 401) {
-          await SecureStore.deleteItemAsync('expense_auth');
+          await deleteAuthItemAsync('expense_auth');
           throw new Error('Your session has expired. Please sign in again.');
         }
         if (!response.ok || result.Success !== true) {
@@ -145,6 +279,171 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
       setError(getErrorMessage(loadError));
     } finally {
       setIsLoading(false);
+    }
+  }, []);
+
+  const loadExpenseDetails = useCallback(async (expenseId: string) => {
+    const savedAuth = await getAuthItemAsync('expense_auth');
+    if (!savedAuth) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const auth: { token?: string } = JSON.parse(savedAuth);
+    if (!auth.token) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const query = new URLSearchParams({ expenseId });
+    const response = await fetch(
+      `${API_BASE_URL}/api/Expense/GetExpenseDetails?${query.toString()}`,
+      {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${auth.token}`,
+        },
+      }
+    );
+
+    let result: ExpenseDetailsResponse;
+    try {
+      result = await response.json();
+    } catch {
+      throw new Error('The expense service returned an invalid response.');
+    }
+
+    if (response.status === 401) {
+      await deleteAuthItemAsync('expense_auth');
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+    if (!response.ok || result.Success !== true) {
+      throw new Error(result.Message || 'Unable to load expense details from the server.');
+    }
+    if (!result.Data) {
+      throw new Error('The expense service returned unexpected expense details.');
+    }
+    if (result.Data.ExpenseLines !== null && !Array.isArray(result.Data.ExpenseLines)) {
+      throw new Error('The expense service returned unexpected line item details.');
+    }
+    const totalAmount = Number(result.TotalAmount);
+    if (!Number.isFinite(totalAmount)) {
+      throw new Error('The expense service returned an invalid total amount.');
+    }
+
+    const lineItems = (result.Data.ExpenseLines || []).map(mapExpenseLine);
+    setExpenses(previous =>
+      previous.map(expense =>
+        expense.id === expenseId
+          ? {
+              ...expense,
+              lineItems,
+              cost: totalAmount,
+            }
+          : expense
+      )
+    );
+  }, []);
+
+  const loadExpenseCategories = useCallback(async (): Promise<ExpenseCategory[]> => {
+    const savedAuth = await getAuthItemAsync('expense_auth');
+    if (!savedAuth) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const auth: { token?: string } = JSON.parse(savedAuth);
+    if (!auth.token) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const response = await fetch(`${API_BASE_URL}/api/Expense/GetCategoryList`, {
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${auth.token}`,
+      },
+    });
+
+    let result: ExpenseCategoryListResponse;
+    try {
+      result = await response.json();
+    } catch {
+      throw new Error('The category service returned an invalid response.');
+    }
+
+    if (response.status === 401) {
+      await deleteAuthItemAsync('expense_auth');
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+    if (!response.ok || result.Success !== true) {
+      throw new Error(result.Message || 'Unable to load expense categories.');
+    }
+    if (!Array.isArray(result.Data)) {
+      throw new Error('The category service returned an unexpected response.');
+    }
+
+    return result.Data.map(category => {
+      if (!category.CategoryId || !category.CategoryName) {
+        throw new Error('The category service returned a category without an ID or name.');
+      }
+      return {
+        id: category.CategoryId,
+        name: category.CategoryName,
+      };
+    });
+  }, []);
+
+  const manageExpenseCategory = useCallback(async (input: ManageExpenseCategoryInput) => {
+    const savedAuth = await getAuthItemAsync('expense_auth');
+    if (!savedAuth) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const auth: { token?: string } = JSON.parse(savedAuth);
+    if (!auth.token) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const body = input.action === 'INSERT'
+      ? {
+          Action: input.action,
+          CategoryName: input.name,
+          Status: 'Y',
+        }
+      : input.action === 'UPDATE'
+        ? {
+            Action: input.action,
+            CategoryId: input.id,
+            CategoryName: input.name,
+            Status: 'Y',
+          }
+        : {
+            Action: input.action,
+            CategoryId: input.id,
+          };
+
+    const response = await fetch(`${API_BASE_URL}/api/Expense/ManageCategory`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${auth.token}`,
+      },
+      body: JSON.stringify(body),
+    });
+
+    let result: { Success?: boolean; Message?: string } | null = null;
+    if (response.status !== 204) {
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error('The category service returned an invalid response.');
+      }
+    }
+
+    if (response.status === 401) {
+      await deleteAuthItemAsync('expense_auth');
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+    if (!response.ok || result?.Success === false) {
+      throw new Error(result?.Message || 'Unable to save the category.');
     }
   }, []);
 
@@ -167,7 +466,7 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
   };
 
   const createExpense = async (input: CreateExpenseInput) => {
-    const savedAuth = await SecureStore.getItemAsync('expense_auth');
+    const savedAuth = await getAuthItemAsync('expense_auth');
     if (!savedAuth) {
       throw new Error('Your session has expired. Please sign in again.');
     }
@@ -206,7 +505,7 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
 
     if (!response.ok || result?.Success === false) {
       if (response.status === 401) {
-        await SecureStore.deleteItemAsync('expense_auth');
+        await deleteAuthItemAsync('expense_auth');
         throw new Error('Your session has expired. Please sign in again.');
       }
       throw new Error(result?.Message || 'Unable to create the expense.');
@@ -215,13 +514,114 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
     await refreshExpenses();
   };
 
-  const updateExpense = (updatedExpense: Expense) => {
+  const updateExpense = async (updatedExpense: Expense) => {
+    const savedAuth = await getAuthItemAsync('expense_auth');
+    if (!savedAuth) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const auth: { token?: string } = JSON.parse(savedAuth);
+    if (!auth.token) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const response = await fetch(`${API_BASE_URL}/api/Expense/ManageExpense`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${auth.token}`,
+      },
+      body: JSON.stringify({
+        Action: 'UPDATE',
+        ExpenseId: updatedExpense.id,
+        ExpenseTitle: updatedExpense.title,
+        Description: updatedExpense.description,
+        Status: updatedExpense.recordStatus || 'Y',
+        ApprovalStatus: updatedExpense.status,
+        TotalPrice: updatedExpense.cost,
+      }),
+    });
+
+    let result: { Success?: boolean; Message?: string } | null = null;
+    if (response.status !== 204) {
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error('The expense service returned an invalid response.');
+      }
+    }
+
+    if (response.status === 401) {
+      await deleteAuthItemAsync('expense_auth');
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+    if (!response.ok || result?.Success === false) {
+      throw new Error(result?.Message || 'Unable to update the expense.');
+    }
+
     setExpenses(previous =>
       previous.map(expense => expense.id === updatedExpense.id ? updatedExpense : expense)
     );
   };
 
-  const addLineItem = (expenseId: string, lineItem: LineItem) => {
+  const deleteExpense = async (expenseId: string) => {
+    const savedAuth = await getAuthItemAsync('expense_auth');
+    if (!savedAuth) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const auth: { token?: string } = JSON.parse(savedAuth);
+    if (!auth.token) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const response = await fetch(`${API_BASE_URL}/api/Expense/ManageExpense`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${auth.token}`,
+      },
+      body: JSON.stringify({
+        Action: 'DELETE',
+        ExpenseId: expenseId,
+      }),
+    });
+
+    let result: { Success?: boolean; Message?: string } | null = null;
+    if (response.status !== 204) {
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error('The expense service returned an invalid response.');
+      }
+    }
+
+    if (response.status === 401) {
+      await deleteAuthItemAsync('expense_auth');
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+    if (!response.ok || result?.Success === false) {
+      throw new Error(result?.Message || 'Unable to delete the expense.');
+    }
+
+    setExpenses(previous => previous.filter(expense => expense.id !== expenseId));
+  };
+
+  const addLineItem = async (expenseId: string, lineItem: LineItem) => {
+    const savedAuth = await getAuthItemAsync('expense_auth');
+    if (!savedAuth) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const auth: { token?: string } = JSON.parse(savedAuth);
+    if (!auth.token) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    await saveExpenseLine('ADD', expenseId, lineItem, auth.token);
+
     setExpenses(previous =>
       previous.map(expense => {
         if (expense.id !== expenseId) return expense;
@@ -236,14 +636,209 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
     );
   };
 
-  const updateLineItem = (expenseId: string, updatedLineItem: LineItem) => {
+  const deleteLineItem = async (expenseId: string, lineId: string) => {
+    const expense = expenses.find(item => item.id === expenseId);
+    const lineToDelete = expense?.lineItems.find(item => item.id === lineId);
+    if (!expense || !lineToDelete) {
+      throw new Error('The expense line is no longer available. Refresh the expense and try again.');
+    }
+
+    const savedAuth = await getAuthItemAsync('expense_auth');
+    if (!savedAuth) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const auth: { token?: string } = JSON.parse(savedAuth);
+    if (!auth.token) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const response = await fetch(`${API_BASE_URL}/api/Expense/ManageExpenseLine`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${auth.token}`,
+      },
+      body: JSON.stringify({
+        Action: 'DELETE',
+        ExpenseLineId: lineId,
+      }),
+    });
+
+    let result: { Success?: boolean; Message?: string } | null = null;
+    if (response.status !== 204) {
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error('The expense service returned an invalid response.');
+      }
+    }
+
+    if (response.status === 401) {
+      await deleteAuthItemAsync('expense_auth');
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+    if (!response.ok || result?.Success === false) {
+      throw new Error(result?.Message || 'Unable to delete the expense line.');
+    }
+
+    const remainingLineItems = expense.lineItems
+      .filter(item => item.id !== lineId)
+      .sort((a, b) => {
+        const positionDifference =
+          (a.linePatternId ?? Number.MAX_SAFE_INTEGER) -
+          (b.linePatternId ?? Number.MAX_SAFE_INTEGER);
+        return positionDifference || a.id.localeCompare(b.id);
+      });
+    const originalPatterns = new Map(
+      remainingLineItems.map(item => [item.id, item.linePatternId])
+    );
+    const lineItems = remainingLineItems.map((item, index) => ({
+      ...item,
+      linePatternId: index + 1,
+    }));
+
+    try {
+      for (const lineItem of lineItems) {
+        if (
+          lineItem.expenseId &&
+          originalPatterns.get(lineItem.id) !== lineItem.linePatternId
+        ) {
+          await saveExpenseLine('UPDATE', expenseId, lineItem, auth.token);
+        }
+      }
+    } catch (updateError) {
+      try {
+        await loadExpenseDetails(expenseId);
+      } catch (refreshError) {
+        throw new Error(
+          `The line was deleted, but updating the remaining line positions failed: ${getErrorMessage(updateError)}. Refreshing the list also failed: ${getErrorMessage(refreshError)}`
+        );
+      }
+      throw new Error(
+        `The line was deleted, but updating the remaining line positions failed: ${getErrorMessage(updateError)}. The list was reloaded.`
+      );
+    }
+
+    setExpenses(previous =>
+      previous.map(item =>
+        item.id === expenseId
+          ? {
+              ...item,
+              lineItems,
+              cost: lineItems.reduce((sum, lineItem) => sum + lineItem.cost, 0),
+            }
+          : item
+      )
+    );
+  };
+
+  const updateLineItem = async (expenseId: string, updatedLineItem: LineItem) => {
+    const currentExpense = expenses.find(expense => expense.id === expenseId);
+    const currentLineItems = currentExpense?.lineItems || [updatedLineItem];
+    const sortedLineItems = [...currentLineItems].sort((a, b) => {
+      const positionDifference =
+        (a.linePatternId ?? Number.MAX_SAFE_INTEGER) -
+        (b.linePatternId ?? Number.MAX_SAFE_INTEGER);
+      return positionDifference || a.id.localeCompare(b.id);
+    });
+    const currentLineItem = sortedLineItems.find(item => item.id === updatedLineItem.id);
+    if (!currentLineItem) {
+      throw new Error('The expense line is no longer available. Refresh the expense and try again.');
+    }
+
+    const currentPosition =
+      currentLineItem.linePatternId ??
+      sortedLineItems.findIndex(item => item.id === updatedLineItem.id) + 1;
+    const targetPosition = updatedLineItem.linePatternId ?? currentPosition;
+    if (!Number.isInteger(targetPosition) || targetPosition < 1 || targetPosition > sortedLineItems.length) {
+      throw new Error(`Line position must be between 1 and ${sortedLineItems.length}.`);
+    }
+
+    const lineToMove = { ...currentLineItem, ...updatedLineItem };
+    const targetPositionChanged = currentPosition !== targetPosition;
+    let lineItems: LineItem[];
+    if (targetPositionChanged) {
+      const reorderedLineItems = sortedLineItems.filter(item => item.id !== updatedLineItem.id);
+      reorderedLineItems.splice(targetPosition - 1, 0, lineToMove);
+      lineItems = reorderedLineItems.map((item, index) => ({
+        ...item,
+        linePatternId: index + 1,
+      }));
+    } else {
+      lineItems = currentLineItems.map(item =>
+        item.id === updatedLineItem.id ? lineToMove : item
+      );
+    }
+    const originalPatterns = new Map(
+      currentLineItems.map(item => [item.id, item.linePatternId])
+    );
+
+    const savedAuth = await getAuthItemAsync('expense_auth');
+    if (!savedAuth) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    const auth: { token?: string } = JSON.parse(savedAuth);
+    if (!auth.token) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+
+    try {
+      if (targetPositionChanged) {
+        const temporaryPosition =
+          Math.max(
+            sortedLineItems.length,
+            ...sortedLineItems.map(item => item.linePatternId ?? 0)
+          ) + 1;
+        await saveExpenseLine(
+          'UPDATE',
+          expenseId,
+          { ...lineToMove, linePatternId: temporaryPosition },
+          auth.token
+        );
+      }
+
+      if (targetPositionChanged) {
+        const shiftedItems = lineItems
+          .filter(item =>
+            item.id !== updatedLineItem.id &&
+            originalPatterns.get(item.id) !== item.linePatternId
+          )
+          .sort((a, b) => {
+            const oldPositionA = originalPatterns.get(a.id) ?? 0;
+            const oldPositionB = originalPatterns.get(b.id) ?? 0;
+            return currentPosition > targetPosition
+              ? oldPositionB - oldPositionA
+              : oldPositionA - oldPositionB;
+          });
+
+        for (const lineItem of shiftedItems) {
+          await saveExpenseLine('UPDATE', expenseId, lineItem, auth.token);
+        }
+      }
+
+      await saveExpenseLine('UPDATE', expenseId, lineToMove, auth.token);
+    } catch (updateError) {
+      try {
+        await loadExpenseDetails(expenseId);
+      } catch (refreshError) {
+        const updateMessage = getErrorMessage(updateError);
+        const refreshMessage = getErrorMessage(refreshError);
+        throw new Error(
+          `${updateMessage} The server may have partially applied the reorder, and refreshing the line list also failed: ${refreshMessage}`
+        );
+      }
+      throw new Error(
+        `${getErrorMessage(updateError)} The line list was reloaded because the server may have partially applied the reorder.`
+      );
+    }
+
     setExpenses(previous =>
       previous.map(expense => {
         if (expense.id !== expenseId) return expense;
 
-        const lineItems = expense.lineItems.map(item =>
-          item.id === updatedLineItem.id ? updatedLineItem : item
-        );
         return {
           ...expense,
           lineItems,
@@ -261,12 +856,17 @@ export function ExpenseProvider({ children }: { children: ReactNode }) {
         isLoading,
         error,
         refreshExpenses,
+        loadExpenseCategories,
+        manageExpenseCategory,
+        loadExpenseDetails,
         getStatusTotals,
         getExpenseById,
         addExpense,
         createExpense,
         updateExpense,
+        deleteExpense,
         addLineItem,
+        deleteLineItem,
         updateLineItem,
       }}
     >

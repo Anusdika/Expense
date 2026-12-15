@@ -2,31 +2,15 @@ import { Stack } from 'expo-router';
 
 export default function ExpensesLayout() {
   return (
-    <Stack>
+    <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen 
         name="index" 
-        options={{ 
-          title: 'My Expenses',
-          headerStyle: {
-            backgroundColor: '#fff',
-          },
-          headerTintColor: '#000000',
-          headerTitleStyle: {
-            fontWeight: 'bold',
-          },
-        }} 
+        options={{ title: 'My Expenses' }}
       />
       <Stack.Screen 
         name="details" 
         options={{
           title: 'Expense Details',
-          headerStyle: {
-            backgroundColor: '#fff',
-          },
-          headerTintColor: '#000000',
-          headerTitleStyle: {
-            fontWeight: 'bold',
-          },
           presentation: 'card',
         }}
       />
@@ -34,14 +18,14 @@ export default function ExpensesLayout() {
         name="add-line-item" 
         options={{
           title: 'Add Line Item',
-          headerStyle: {
-            backgroundColor: '#fff',
-          },
-          headerTintColor: '#000000',
-          headerTitleStyle: {
-            fontWeight: 'bold',
-          },
           presentation: 'modal',
+        }}
+      />
+      <Stack.Screen
+        name="manage-categories"
+        options={{
+          title: 'Manage Categories',
+          presentation: 'card',
         }}
       />
     </Stack>

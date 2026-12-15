@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ScrollView, Modal, TextInput, Alert, Image } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ScrollView, Modal, TextInput, Alert, Image, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -9,26 +9,63 @@ import { NavigationHeader } from '@/components/NavigationHeader';
 import { StatusBadge } from '@/components/StatusBadge';
 import { formatCurrency } from '@/utils/formatters';
 import { LineItem } from '@/types';
+import { DatePickerField } from '@/components/DatePickerField';
 
 export default function ExpenseDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { getExpenseById, updateExpense, updateLineItem } = useExpenses();
+  const {
+    getExpenseById,
+    loadExpenseDetails,
+    updateExpense,
+    deleteExpense,
+    updateLineItem,
+    deleteLineItem,
+  } = useExpenses();
   const [isEditing, setIsEditing] = useState(false);
+  const [isSavingExpense, setIsSavingExpense] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState<'OPEN' | 'PENDING' | 'APPROVED'>('OPEN');
   const [recordStatus, setRecordStatus] = useState('Y');
   const [cost, setCost] = useState('');
-  const [userId, setUserId] = useState('');
   const [isEditingLineItem, setIsEditingLineItem] = useState(false);
+  const [isSavingLineItem, setIsSavingLineItem] = useState(false);
   const [editingLineItem, setEditingLineItem] = useState<LineItem | null>(null);
+  const [lineName, setLineName] = useState('');
   const [lineDescription, setLineDescription] = useState('');
   const [lineCategory, setLineCategory] = useState('');
+  const [lineCategoryId, setLineCategoryId] = useState('');
   const [lineCost, setLineCost] = useState('');
+  const [linePatternId, setLinePatternId] = useState('');
   const [lineDate, setLineDate] = useState('');
   const [lineImageUri, setLineImageUri] = useState<string | undefined>();
+  const [isLoadingLines, setIsLoadingLines] = useState(true);
+  const [movingLineItemId, setMovingLineItemId] = useState<string | null>(null);
+  const [deletingLineItemId, setDeletingLineItemId] = useState<string | null>(null);
+  const [lineItemsError, setLineItemsError] = useState<string | null>(null);
 
   const expense = getExpenseById(id || '');
+
+  useEffect(() => {
+    if (!id) return;
+
+    let isCurrent = true;
+    setIsLoadingLines(true);
+    setLineItemsError(null);
+    loadExpenseDetails(id)
+      .catch(error => {
+        if (isCurrent) {
+          setLineItemsError(error instanceof Error ? error.message : 'Unable to load expense details.');
+        }
+      })
+      .finally(() => {
+        if (isCurrent) setIsLoadingLines(false);
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [id, loadExpenseDetails]);
 
   useEffect(() => {
     if (expense) {
@@ -37,7 +74,6 @@ export default function ExpenseDetailScreen() {
       setStatus(expense.status);
       setRecordStatus(expense.recordStatus || 'Y');
       setCost(String(expense.cost));
-      setUserId(expense.userId || '');
     }
   }, [expense]);
 
@@ -48,11 +84,10 @@ export default function ExpenseDetailScreen() {
     setStatus(expense.status);
     setRecordStatus(expense.recordStatus || 'Y');
     setCost(String(expense.cost));
-    setUserId(expense.userId || '');
     setIsEditing(true);
   };
 
-  const saveChanges = () => {
+  const saveChanges = async () => {
     if (!expense) return;
     if (!title.trim()) {
       Alert.alert('Error', 'Expense title is required');
@@ -64,48 +99,183 @@ export default function ExpenseDetailScreen() {
       return;
     }
 
-    updateExpense({
-      ...expense,
-      title: title.trim(),
-      description: description.trim(),
-      status,
-      recordStatus,
-      cost: parsedCost,
-      userId: userId.trim(),
-    });
-    setIsEditing(false);
+    setIsSavingExpense(true);
+    try {
+      await updateExpense({
+        ...expense,
+        title: title.trim(),
+        description: description.trim(),
+        status,
+        recordStatus,
+        cost: parsedCost,
+      });
+      setIsEditing(false);
+    } catch (error) {
+      Alert.alert(
+        'Unable to update expense',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setIsSavingExpense(false);
+    }
+  };
+
+  const handleDeleteExpense = async () => {
+    if (!expense || isSavingExpense) return;
+    setIsSavingExpense(true);
+    try {
+      await deleteExpense(expense.id);
+      router.replace('/expenses');
+    } catch (error) {
+      Alert.alert(
+        'Unable to delete expense',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setIsSavingExpense(false);
+    }
+  };
+
+  const confirmDeleteExpense = () => {
+    if (!expense || isSavingExpense) return;
+    Alert.alert(
+      'Delete expense?',
+      `Are you sure you want to delete "${expense.title}"? This action cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => void handleDeleteExpense(),
+        },
+      ]
+    );
   };
 
   const openLineItemEditor = (lineItem: LineItem) => {
     setEditingLineItem(lineItem);
+    setLineName(lineItem.name || '');
     setLineDescription(lineItem.description);
     setLineCategory(lineItem.category);
+    setLineCategoryId(lineItem.categoryId || '');
     setLineCost(String(lineItem.cost));
-    setLineDate(lineItem.date);
+    setLinePatternId(String(lineItem.linePatternId ?? 1));
+    setLineDate(lineItem.date.slice(0, 10));
     setLineImageUri(lineItem.imageUri);
     setIsEditingLineItem(true);
   };
 
-  const saveLineItemChanges = () => {
+  const saveLineItemChanges = async () => {
     if (!expense || !editingLineItem) return;
+    if (!lineName.trim()) {
+      Alert.alert('Error', 'Expense name is required');
+      return;
+    }
     if (!lineDescription.trim()) {
       Alert.alert('Error', 'Description is required');
+      return;
+    }
+    if (editingLineItem.expenseId && !lineCategoryId.trim()) {
+      Alert.alert('Error', 'Category ID is required');
       return;
     }
     if (!lineCost.trim() || isNaN(Number(lineCost)) || Number(lineCost) <= 0) {
       Alert.alert('Error', 'Please enter a valid cost');
       return;
     }
+    const newPosition = Number(linePatternId);
+    if (
+      !linePatternId.trim() ||
+      !Number.isInteger(newPosition) ||
+      newPosition < 1 ||
+      newPosition > expense.lineItems.length
+    ) {
+      Alert.alert('Error', `Line position must be between 1 and ${expense.lineItems.length}`);
+      return;
+    }
+    if (
+      editingLineItem.expenseId &&
+      lineImageUri &&
+      lineImageUri !== editingLineItem.imageUri &&
+      !/^https?:\/\//i.test(lineImageUri)
+    ) {
+      Alert.alert('Receipt upload required', 'Only a receipt URL can be saved. Uploading a new receipt is not available.');
+      return;
+    }
 
-    updateLineItem(expense.id, {
-      ...editingLineItem,
-      description: lineDescription.trim(),
-      category: lineCategory.trim(),
-      cost: Number(lineCost),
-      date: lineDate.trim(),
-      imageUri: lineImageUri,
-    });
-    setIsEditingLineItem(false);
+    setIsSavingLineItem(true);
+    try {
+      await updateLineItem(expense.id, {
+        ...editingLineItem,
+        name: lineName.trim(),
+        description: lineDescription.trim(),
+        category: lineCategory.trim(),
+        categoryId: lineCategoryId.trim(),
+        cost: Number(lineCost),
+        linePatternId: newPosition,
+        date: `${lineDate.slice(0, 10)}T00:00:00`,
+        imageUri: lineImageUri,
+      });
+      setIsEditingLineItem(false);
+    } catch (error) {
+      Alert.alert(
+        'Unable to update line item',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setIsSavingLineItem(false);
+    }
+  };
+
+  const moveLineItem = async (lineItem: LineItem, targetPosition: number) => {
+    if (!expense || movingLineItemId) return;
+
+    setMovingLineItemId(lineItem.id);
+    try {
+      await updateLineItem(expense.id, {
+        ...lineItem,
+        linePatternId: targetPosition,
+      });
+    } catch (error) {
+      Alert.alert(
+        'Unable to reorder expense lines',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setMovingLineItemId(null);
+    }
+  };
+
+  const handleDeleteLineItem = async (lineItem: LineItem) => {
+    if (!expense || movingLineItemId || deletingLineItemId || isSavingLineItem) return;
+
+    setDeletingLineItemId(lineItem.id);
+    try {
+      await deleteLineItem(expense.id, lineItem.id);
+    } catch (error) {
+      Alert.alert(
+        'Unable to delete expense line',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setDeletingLineItemId(null);
+    }
+  };
+
+  const confirmDeleteLineItem = (lineItem: LineItem) => {
+    if (movingLineItemId || deletingLineItemId || isSavingLineItem) return;
+    Alert.alert(
+      'Delete expense line?',
+      `Are you sure you want to delete "${lineItem.name || lineItem.id}"? This action cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => void handleDeleteLineItem(lineItem),
+        },
+      ]
+    );
   };
 
   const pickLineItemImage = async () => {
@@ -146,8 +316,9 @@ export default function ExpenseDetailScreen() {
   }
 
   return (
-    <ScrollView style={styles.container}>
+    <View style={styles.screen}>
       <NavigationHeader title="Expense Details" />
+      <ScrollView style={styles.container}>
 
       {/* Header Section */}
       <View style={styles.headerSection}>
@@ -156,14 +327,26 @@ export default function ExpenseDetailScreen() {
             <Text style={styles.headerTitle}>{expense.title}</Text>
             <Text style={styles.expenseId}>{expense.id}</Text>
           </View>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Edit expense"
-            onPress={openEditor}
-            style={styles.editButton}
-          >
-            <Ionicons name="pencil" size={18} color="#fff" />
-          </TouchableOpacity>
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Edit expense"
+              onPress={openEditor}
+              style={styles.editButton}
+              disabled={isSavingExpense}
+            >
+              <Ionicons name="pencil" size={18} color="#fff" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Delete expense"
+              onPress={confirmDeleteExpense}
+              style={[styles.deleteButton, isSavingExpense && styles.disabledActionButton]}
+              disabled={isSavingExpense}
+            >
+              <Ionicons name="trash-outline" size={18} color="#fff" />
+            </TouchableOpacity>
+          </View>
         </View>
 
         <View style={styles.expenseFields}>
@@ -197,7 +380,8 @@ export default function ExpenseDetailScreen() {
 
       {/* Add Line Item Button */}
       <TouchableOpacity
-        style={styles.addLineButton}
+        style={[styles.addLineButton, (isLoadingLines || lineItemsError) && styles.disabledAddLineButton]}
+        disabled={isLoadingLines || Boolean(lineItemsError)}
         onPress={() => router.push(`/expenses/add-line-item?expenseId=${expense.id}`)}
       >
         <Ionicons name="add" size={20} color="#0078d4" />
@@ -269,15 +453,20 @@ export default function ExpenseDetailScreen() {
               keyboardType="decimal-pad"
             />
 
-            <Text style={styles.inputLabel}>User ID</Text>
-            <TextInput style={styles.input} value={userId} onChangeText={setUserId} autoCapitalize="none" />
-
             <View style={styles.modalActions}>
-              <TouchableOpacity style={[styles.modalButton, styles.cancelButton]} onPress={() => setIsEditing(false)}>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.cancelButton]}
+                onPress={() => setIsEditing(false)}
+                disabled={isSavingExpense}
+              >
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalButton, styles.saveButton]} onPress={saveChanges}>
-                <Text style={styles.saveButtonText}>Save</Text>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.saveButton, isSavingExpense && styles.disabledActionButton]}
+                onPress={() => void saveChanges()}
+                disabled={isSavingExpense}
+              >
+                <Text style={styles.saveButtonText}>{isSavingExpense ? 'Saving...' : 'Save'}</Text>
               </TouchableOpacity>
             </View>
           </ScrollView>
@@ -294,17 +483,35 @@ export default function ExpenseDetailScreen() {
           <ScrollView style={styles.lineItemModalCard} contentContainerStyle={styles.lineItemModalContent}>
             <Text style={styles.modalTitle}>Edit Line Item</Text>
 
+            <Text style={styles.inputLabel}>Expense Name</Text>
+            <TextInput style={styles.input} value={lineName} onChangeText={setLineName} />
+
             <Text style={styles.inputLabel}>Description</Text>
             <TextInput style={styles.input} value={lineDescription} onChangeText={setLineDescription} />
 
             <Text style={styles.inputLabel}>Category</Text>
             <TextInput style={styles.input} value={lineCategory} onChangeText={setLineCategory} />
 
+            <Text style={styles.inputLabel}>Category ID</Text>
+            <TextInput style={styles.input} value={lineCategoryId} onChangeText={setLineCategoryId} />
+
             <Text style={styles.inputLabel}>Cost</Text>
             <TextInput style={styles.input} value={lineCost} onChangeText={setLineCost} keyboardType="numeric" />
 
+            <Text style={styles.inputLabel}>Line Pattern ID / Position</Text>
+            <TextInput
+              style={styles.input}
+              value={linePatternId}
+              onChangeText={setLinePatternId}
+              keyboardType="number-pad"
+              placeholder={`Enter a position from 1 to ${expense.lineItems.length}`}
+            />
+            <Text style={styles.positionHint}>
+              Moving this line shifts the other lines and keeps the list positions unique.
+            </Text>
+
             <Text style={styles.inputLabel}>Date</Text>
-            <TextInput style={styles.input} value={lineDate} onChangeText={setLineDate} />
+            <DatePickerField value={lineDate} onChange={setLineDate} />
 
             <Text style={styles.inputLabel}>Receipt Image</Text>
             {lineImageUri ? (
@@ -331,11 +538,19 @@ export default function ExpenseDetailScreen() {
             )}
 
             <View style={styles.modalActions}>
-              <TouchableOpacity style={[styles.modalButton, styles.cancelButton]} onPress={() => setIsEditingLineItem(false)}>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.cancelButton]}
+                onPress={() => setIsEditingLineItem(false)}
+                disabled={isSavingLineItem}
+              >
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalButton, styles.saveButton]} onPress={saveLineItemChanges}>
-                <Text style={styles.saveButtonText}>Save</Text>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.saveButton]}
+                onPress={() => void saveLineItemChanges()}
+                disabled={isSavingLineItem}
+              >
+                <Text style={styles.saveButtonText}>{isSavingLineItem ? 'Saving...' : 'Save'}</Text>
               </TouchableOpacity>
             </View>
           </ScrollView>
@@ -343,25 +558,72 @@ export default function ExpenseDetailScreen() {
       </Modal>
 
       <View style={styles.lineItemsSection}>
-        {expense.lineItems.length === 0 ? (
+        {isLoadingLines ? (
+          <ActivityIndicator color="#0078d4" />
+        ) : lineItemsError ? (
+          <View style={styles.emptyLineItems}>
+            <Text style={styles.emptyText}>{lineItemsError}</Text>
+            <TouchableOpacity
+              onPress={() => {
+                setIsLoadingLines(true);
+                setLineItemsError(null);
+                loadExpenseDetails(expense.id)
+                  .catch(error => {
+                    setLineItemsError(error instanceof Error ? error.message : 'Unable to load expense details.');
+                  })
+                  .finally(() => setIsLoadingLines(false));
+              }}
+              style={styles.retryButton}
+            >
+              <Text style={styles.retryText}>Try again</Text>
+            </TouchableOpacity>
+          </View>
+        ) : expense.lineItems.length === 0 ? (
           <View style={styles.emptyLineItems}>
             <Text style={styles.emptyText}>No line items added yet</Text>
           </View>
         ) : (
-          <FlatList
-            data={expense.lineItems}
-            keyExtractor={(item) => item.id}
-            renderItem={({ item }) => <LineItemCard lineItem={item} onEdit={openLineItemEditor} />}
-            scrollEnabled={false}
-            contentContainerStyle={styles.lineItemsList}
-          />
+          <>
+            <Text style={styles.lineOrderHint}>Use the arrows to change the order. Line Pattern IDs follow the list.</Text>
+            <FlatList
+              data={[...expense.lineItems].sort((a, b) => {
+                const positionDifference =
+                  (a.linePatternId ?? Number.MAX_SAFE_INTEGER) -
+                  (b.linePatternId ?? Number.MAX_SAFE_INTEGER);
+                return positionDifference || a.id.localeCompare(b.id);
+              })}
+              keyExtractor={item => item.id}
+              renderItem={({ item, index }) => (
+                <LineItemCard
+                  lineItem={item}
+                  position={index + 1}
+                  totalCount={expense.lineItems.length}
+                  isReordering={
+                    movingLineItemId !== null ||
+                    deletingLineItemId !== null ||
+                    isSavingLineItem
+                  }
+                  onMove={moveLineItem}
+                  onEdit={openLineItemEditor}
+                  onDelete={confirmDeleteLineItem}
+                />
+              )}
+              scrollEnabled={false}
+              contentContainerStyle={styles.lineItemsList}
+            />
+          </>
         )}
       </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#f5f5f5',
+  },
   container: {
     flex: 1,
     backgroundColor: '#f5f5f5',
@@ -377,6 +639,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    gap: 8,
   },
   headerInfo: {
     flex: 1,
@@ -421,6 +687,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.15)',
+  },
+  deleteButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#b42318',
+  },
+  disabledActionButton: {
+    opacity: 0.6,
   },
   amountLabel: {
     color: '#c9d8e6',
@@ -511,6 +788,12 @@ const styles = StyleSheet.create({
     color: '#555',
     marginBottom: 6,
   },
+  positionHint: {
+    color: '#667085',
+    fontSize: 12,
+    marginTop: -8,
+    marginBottom: 14,
+  },
   input: {
     borderWidth: 1,
     borderColor: '#ddd',
@@ -582,6 +865,9 @@ const styles = StyleSheet.create({
     marginTop: 16,
     borderRadius: 6,
   },
+  disabledAddLineButton: {
+    opacity: 0.5,
+  },
   addLineButtonText: {
     color: '#0078d4',
     fontWeight: 'bold',
@@ -595,6 +881,11 @@ const styles = StyleSheet.create({
   lineItemsList: {
     paddingBottom: 8,
   },
+  lineOrderHint: {
+    color: '#667085',
+    fontSize: 12,
+    marginBottom: 10,
+  },
   emptyLineItems: {
     backgroundColor: '#fff',
     padding: 20,
@@ -605,6 +896,17 @@ const styles = StyleSheet.create({
   emptyText: {
     color: '#666',
     fontSize: 16,
+  },
+  retryButton: {
+    marginTop: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 6,
+    backgroundColor: '#eaf4fc',
+  },
+  retryText: {
+    color: '#0078d4',
+    fontWeight: '700',
   },
   backButton: {
     marginTop: 16,

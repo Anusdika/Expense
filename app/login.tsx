@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { router } from 'expo-router';
-import * as SecureStore from 'expo-secure-store';
+import { setAuthItemAsync } from '@/utils/authStorage';
 import {
   ArrowRight,
   Eye,
@@ -29,26 +29,6 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
-
-  useEffect(() => {
-    const restoreSession = async () => {
-      try {
-        const savedAuth = await SecureStore.getItemAsync('expense_auth');
-        if (!savedAuth) return;
-
-        const auth = JSON.parse(savedAuth);
-        if (auth?.token && auth?.rememberMe !== false) {
-          router.replace('/(tabs)');
-        } else {
-          await SecureStore.deleteItemAsync('expense_auth');
-        }
-      } catch {
-        await SecureStore.deleteItemAsync('expense_auth');
-      }
-    };
-
-    restoreSession();
-  }, []);
 
   const handleLogin = async () => {
     const normalizedEmail = email.trim();
@@ -98,7 +78,7 @@ export default function LoginScreen() {
         return;
       }
 
-      await SecureStore.setItemAsync(
+      await setAuthItemAsync(
         'expense_auth',
         JSON.stringify({
           token: result.data.access_token,
