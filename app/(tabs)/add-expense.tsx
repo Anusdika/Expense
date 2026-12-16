@@ -9,6 +9,7 @@ export default function AddExpenseScreen() {
   const { createExpense, currentUserId, isLoading } = useExpenses();
 
   const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [totalPrice, setTotalPrice] = useState('0');
   const [recordStatus, setRecordStatus] = useState<'Y' | 'N'>('Y');
   const [approvalStatus, setApprovalStatus] = useState<ExpenseStatus>('OPEN');
@@ -49,7 +50,7 @@ export default function AddExpenseScreen() {
     try {
       await createExpense({
         title: title.trim(),
-        description: '',
+        description: description.trim(),
         recordStatus,
         approvalStatus,
         totalPrice: parsedTotalPrice,
@@ -90,6 +91,21 @@ export default function AddExpenseScreen() {
               placeholder="e.g. Client travel"
               placeholderTextColor="#98a2b3"
               maxLength={100}
+            />
+          </View>
+
+          <View style={styles.inputGroup}>
+            <Text style={styles.label}>Description</Text>
+            <TextInput
+              style={[styles.input, styles.descriptionInput]}
+              value={description}
+              onChangeText={setDescription}
+              placeholder="Add details about this expense"
+              placeholderTextColor="#98a2b3"
+              multiline
+              numberOfLines={3}
+              maxLength={500}
+              textAlignVertical="top"
             />
           </View>
 
@@ -245,6 +261,10 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 15,
     color: '#243447',
+  },
+  descriptionInput: {
+    minHeight: 88,
+    paddingTop: 12,
   },
   readOnlyInput: {
     backgroundColor: '#f1f5f9',

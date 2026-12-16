@@ -69,7 +69,10 @@ export default function ExpensesScreen() {
 
   return (
     <View style={styles.container}>
-      <NavigationHeader title="My Expenses" />
+      <NavigationHeader
+        title="My Expenses"
+        onBack={() => router.replace('/(tabs)')}
+      />
 
       {/* Header */}
       <View style={styles.headerContainer}>

@@ -1,27 +1,34 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
-const AUTH_KEY = 'expense_auth';
-
-export async function getSavedAuth(): Promise<string | null> {
+export async function getAuthItemAsync(key: string): Promise<string | null> {
   if (Platform.OS === 'web') {
-    return localStorage.getItem(AUTH_KEY);
+    return typeof window === 'undefined' ? null : window.sessionStorage.getItem(key);
   }
-  return SecureStore.getItemAsync(AUTH_KEY);
+
+  return SecureStore.getItemAsync(key);
 }
 
-export async function saveAuth(value: string): Promise<void> {
+export async function setAuthItemAsync(key: string, value: string): Promise<void> {
   if (Platform.OS === 'web') {
-    localStorage.setItem(AUTH_KEY, value);
+    if (typeof window === 'undefined') {
+      throw new Error('Browser storage is unavailable.');
+    }
+    window.sessionStorage.setItem(key, value);
     return;
   }
-  await SecureStore.setItemAsync(AUTH_KEY, value);
+
+  await SecureStore.setItemAsync(key, value);
 }
 
-export async function clearSavedAuth(): Promise<void> {
+export async function deleteAuthItemAsync(key: string): Promise<void> {
   if (Platform.OS === 'web') {
-    localStorage.removeItem(AUTH_KEY);
+    if (typeof window === 'undefined') {
+      throw new Error('Browser storage is unavailable.');
+    }
+    window.sessionStorage.removeItem(key);
     return;
   }
-  await SecureStore.deleteItemAsync(AUTH_KEY);
+
+  await SecureStore.deleteItemAsync(key);
 }
